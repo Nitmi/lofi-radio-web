@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   sync:
-    if: github.repository == 'Nitmi/lofi-radio-web'
+    if: github.repository == 'Nitmi/lofi-radio-web' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Check out fork
@@ -45,9 +45,25 @@ jobs:
           fi
 
           fork_head=$(git rev-parse HEAD)
-          git merge --no-ff --no-commit upstream/main
+          if git merge --no-ff --no-commit upstream/main; then
+            :
+          else
+            merge_status=$?
+            # Recover only from a real merge with unresolved paths.
+            if ! git rev-parse -q --verify MERGE_HEAD >/dev/null || [[ -z "$(git ls-files -u)" ]]; then
+              exit "$merge_status"
+            fi
+          fi
 
-          # Keep fork-owned automation so GITHUB_TOKEN never pushes workflow changes.
+          # Keep fork-owned automation, including files intentionally absent here.
+          # Clear unmerged index entries before restoring the exact fork tree.
+          git rm -rf --ignore-unmatch -- .github/workflows
           git restore --source="$fork_head" --staged --worktree -- .github/workflows
+          if [[ -n "$(git ls-files -u)" ]]; then
+            echo "Unresolved conflicts outside .github/workflows; not pushing." >&2
+            git diff --name-only --diff-filter=U >&2
+            exit 1
+          fi
+          git diff --cached --exit-code "$fork_head" -- .github/workflows
           git commit -m "Merge upstream main"
           git push origin HEAD:main
